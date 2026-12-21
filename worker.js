@@ -13,6 +13,27 @@ const GITHUB_HOSTS = ["api.github.com", "uploads.github.com"];
 // 需要手动处理的重定向状态码
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 
+// 黑名单：命中的目标域名直接拒绝，按需追加
+const BLOCKED_HOSTS = new Set([
+  // 例："example-spam.com",
+]);
+
+// 禁止代理到本机/内网/云元数据地址（防 SSRF，不影响任何正常域名）
+function isPrivateHost(h) {
+  return (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "metadata.google.internal" ||
+    /^127\./.test(h) ||
+    /^10\./.test(h) ||
+    /^192\.168\./.test(h) ||
+    /^169\.254\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
+    h === "::1" ||
+    h === "[::1]"
+  );
+}
+
 addEventListener("fetch", (event) => {
   event.respondWith(handleRequest(event.request));
 });
@@ -55,6 +76,20 @@ class DOMRewriter {
 
 async function handleRequest(request) {
   const url = new URL(request.url);
+  // 限流：放在所有逻辑最前面
+  if (url.pathname !== "/favicon.ico" && url.pathname !== "/favicon.svg") {
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    const { success } = await MY_RATE_LIMITER.limit({ key: ip });
+    if (!success) {
+      return new Response("Too Many Requests，放过我吧", {
+        status: 429,
+        headers: {
+          "Retry-After": "60",
+          "Content-Type": "text/plain; charset=utf-8",
+        },
+      });
+    }
+  }
 
   // 1. 根目录与静态资源
   if (url.pathname === "/") {
@@ -194,6 +229,12 @@ async function handleRequest(request) {
 
   try {
     const targetUrl = new URL(actualUrlStr);
+
+    const targetHost = targetUrl.hostname.toLowerCase();
+    if (BLOCKED_HOSTS.has(targetHost) || isPrivateHost(targetHost)) {
+      return new Response("Blocked target", { status: 403 });
+    }
+
     // 构建请求头，添加必要的 Host、Referer、Origin 等字段
     const newHeaders = new Headers(request.headers);
     newHeaders.set("Host", targetUrl.host);
@@ -377,7 +418,7 @@ function getHtml(host) {
             --orbit-glow: rgba(245, 158, 11, 0.10);
             /* 太阳光晕色 */
         }
-        
+
         html.dark {
             --primary: #ffffff;
             --primary-disabled: rgba(255, 255, 255, 0.25);
@@ -547,7 +588,7 @@ function getHtml(host) {
             color: var(--text-light);
             transition: color 0.6s ease;
         }
-        
+
         /* 轨道系统旋转由 JS 驱动（SVG 属性动画）──*/
         /* 使用 rotate(angle, 0, 0) SVG 属性而非 CSS transform，
            明确以 SVG 坐标原点（球心）为旋转轴，无跨浏览器歧义 */
@@ -899,7 +940,7 @@ function getHtml(host) {
             align-items: center;
             gap: 10px;
         }
-        
+
         /* 禁用态：背景透明度单独控制，保持实色背景 */
         html:not(.dark) .submit-btn:not(.ready) {
             background: rgb(224, 224, 224);
@@ -987,7 +1028,7 @@ function getHtml(host) {
             margin-top: 8px;
             opacity: 0.7;
         }
-        
+
         .digitalplat{
             margin-top: 8px;
             opacity: 0.5;
@@ -1056,7 +1097,7 @@ function getHtml(host) {
             .main-container {
                 padding: 80px 24px 80px !important;
             }
-        }   
+        }
     </style>
 </head>
 
@@ -1215,7 +1256,7 @@ function getHtml(host) {
         <a href="https://github.com/sinspired" target="_blank">sinspired</a>
     </p>
     <p class="disclaimer">仅供技术研究与合法用途使用，请勿用于非法行为</p>
-    
+
     <p class="digitalplat">
         <a href="https://dashboard.digitalplat.org/signup?ref=HZcosTVlmQ" target="_blank">
             <img src="https://img.shields.io/badge/DigitalPlat-提供域名支持-000000?style=flat-square&logo=databricks&logoColor=ffffff"
@@ -1335,7 +1376,7 @@ function getHtml(host) {
         if (val) window.open(hostOrigin + '/' + val, '_blank');
     }
 
-    /* 
+    /*
         地球动画与主题切换
         */
 
@@ -1538,7 +1579,7 @@ function getHtml(host) {
                 line.phase = (line.phase + spd) % 360;
                 line.el.setAttribute('d', lngPath(line.phase));
                 line.el.setAttribute('stroke-opacity', lngOpacity(line.phase).toFixed(3));
-                line.el.setAttribute('stroke-dasharray', lngDash(line.phase)); 
+                line.el.setAttribute('stroke-dasharray', lngDash(line.phase));
         });
 
         requestAnimationFrame(animGlobe);
