@@ -7,5 +7,5 @@ name = "MY_RATE_LIMITER"
 namespace_id = "1001"
 
   [ratelimits.simple]
-  limit = 30
+  limit = 20
   period = 10
